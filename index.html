@@ -1,0 +1,1199 @@
+<!DOCTYPE html>
+
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no, maximum-scale=1" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="سعراتي" />
+<meta name="theme-color" content="#0E0E0C" />
+<meta name="description" content="تطبيق تتبع السعرات الحرارية اليومية" />
+<title>سعراتي — تتبع السعرات</title>
+<link rel="apple-touch-icon" sizes="180x180" href="icon-180.png" />
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+<link rel="manifest" href="manifest.webmanifest" />
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
+
+<script src="https://cdn.tailwindcss.com"></script>
+
+<script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+
+<script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+
+<script src="https://unpkg.com/@babel/standalone@7.24.0/babel.min.js"></script>
+
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+  }
+  body {
+    font-family: 'Tajawal', system-ui, -apple-system, sans-serif;
+    background: #0E0E0C; color: #F0EBE0;
+    min-height: 100vh; min-height: 100dvh;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  input, button, textarea, select { font-family: inherit; -webkit-appearance: none; }
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .tabular-nums { font-variant-numeric: tabular-nums; }
+  @keyframes scanline {
+    0%, 100% { top: 15%; opacity: 1; }
+    50% { top: 85%; opacity: 0.8; }
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+  .animate-spin { animation: spin 1s linear infinite; }
+  .fade-in { animation: fadeIn 0.25s ease-out; }
+  .slide-up { animation: slideUp 0.3s cubic-bezier(0.2, 0.9, 0.3, 1); }
+  .loader-screen {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 12px;
+    background: #0E0E0C; color: #D4FF3A;
+  }
+  .loader-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #D4FF3A; animation: spin 1s linear infinite;
+  }
+  /* Custom scrollbar hidden */
+  ::-webkit-scrollbar { display: none; }
+  body { -ms-overflow-style: none; scrollbar-width: none; }
+</style>
+
+</head>
+<body>
+<div id="root">
+  <div class="loader-screen">
+    <div style="font-weight: 900; font-size: 32px; letter-spacing: -0.02em;">سعراتي</div>
+    <div class="loader-dot"></div>
+  </div>
+</div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, useMemo } = React;
+
+// ================= Constants =================
+const COLORS = {
+  bg: '#0E0E0C', cardSolid: '#1A1A16', border: '#2A2A24',
+  text: '#F0EBE0', mute: '#8A8478', accent: '#D4FF3A',
+  protein: '#FF8866', carbs: '#FFD580', fat: '#9FC8FF', danger: '#FF6B6B'
+};
+const AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const AR_DAYS_SHORT = ['أحد', 'اثن', 'ثلا', 'أرب', 'خمي', 'جمع', 'سبت'];
+const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+// ================= Built-in Food Database =================
+// Common Arabic/Khaleeji/Global foods. Values per stated serving.
+const FOOD_DB = [
+  // أطباق رئيسية
+  { name: 'كبسة دجاج', kw: ['kabsa chicken', 'كبسه دجاج'], serving: 'صحن متوسط', calories: 550, protein: 35, carbs: 70, fat: 18 },
+  { name: 'كبسة لحم', kw: ['kabsa lamb', 'كبسه لحم'], serving: 'صحن متوسط', calories: 650, protein: 40, carbs: 70, fat: 25 },
+  { name: 'مندي دجاج', kw: ['mandi chicken'], serving: 'صحن متوسط', calories: 580, protein: 38, carbs: 70, fat: 20 },
+  { name: 'مندي لحم', kw: ['mandi lamb'], serving: 'صحن متوسط', calories: 680, protein: 42, carbs: 70, fat: 28 },
+  { name: 'مجبوس دجاج', kw: ['machboos'], serving: 'صحن متوسط', calories: 560, protein: 35, carbs: 75, fat: 18 },
+  { name: 'مجبوس روبيان', kw: ['machboos shrimp'], serving: 'صحن متوسط', calories: 500, protein: 28, carbs: 75, fat: 12 },
+  { name: 'مقلوبة', kw: ['maqluba'], serving: 'صحن', calories: 480, protein: 22, carbs: 65, fat: 18 },
+  { name: 'منسف', kw: ['mansaf'], serving: 'صحن', calories: 700, protein: 45, carbs: 70, fat: 28 },
+  { name: 'ملوخية', kw: ['molokhia', 'mloukhia'], serving: 'صحن مع رز', calories: 350, protein: 18, carbs: 40, fat: 12 },
+  { name: 'محشي ورق عنب', kw: ['stuffed grape leaves'], serving: '10 قطع', calories: 280, protein: 6, carbs: 38, fat: 12 },
+  { name: 'محشي كوسا', kw: ['stuffed zucchini'], serving: '5 قطع', calories: 240, protein: 10, carbs: 30, fat: 9 },
+  { name: 'محشي ملفوف', kw: ['stuffed cabbage'], serving: '8 قطع', calories: 260, protein: 11, carbs: 32, fat: 10 },
+  { name: 'مسخن', kw: ['musakhan'], serving: 'قطعة', calories: 550, protein: 30, carbs: 60, fat: 22 },
+  { name: 'مقلي', kw: ['maqli'], serving: 'صحن', calories: 420, protein: 18, carbs: 35, fat: 22 },
+  { name: 'برياني دجاج', kw: ['biryani chicken'], serving: 'صحن', calories: 600, protein: 30, carbs: 75, fat: 20 },
+  { name: 'برياني لحم', kw: ['biryani lamb'], serving: 'صحن', calories: 700, protein: 35, carbs: 75, fat: 28 },
+
+  // سندوتشات
+  { name: 'شاورما دجاج', kw: ['shawarma chicken'], serving: 'لفة عربية', calories: 400, protein: 25, carbs: 35, fat: 18 },
+  { name: 'شاورما لحم', kw: ['shawarma meat'], serving: 'لفة عربية', calories: 480, protein: 28, carbs: 35, fat: 25 },
+  { name: 'ساندوتش فول', kw: ['foul sandwich'], serving: 'ساندوتش', calories: 320, protein: 14, carbs: 50, fat: 8 },
+  { name: 'ساندوتش فلافل', kw: ['falafel sandwich'], serving: 'ساندوتش', calories: 380, protein: 12, carbs: 50, fat: 15 },
+  { name: 'برجر لحم', kw: ['burger'], serving: 'حبة', calories: 540, protein: 30, carbs: 40, fat: 28 },
+  { name: 'برجر دجاج', kw: ['chicken burger'], serving: 'حبة', calories: 460, protein: 28, carbs: 40, fat: 20 },
+  { name: 'هوت دوغ', kw: ['hot dog'], serving: 'حبة', calories: 290, protein: 10, carbs: 25, fat: 17 },
+
+  // فطور
+  { name: 'فول مدمس', kw: ['foul', 'fool', 'فول'], serving: 'صحن صغير', calories: 230, protein: 12, carbs: 33, fat: 6 },
+  { name: 'حمص', kw: ['hummus'], serving: 'صحن صغير', calories: 280, protein: 13, carbs: 30, fat: 13 },
+  { name: 'فلافل', kw: ['falafel'], serving: '5 حبات', calories: 330, protein: 13, carbs: 32, fat: 17 },
+  { name: 'بيضة مسلوقة', kw: ['boiled egg'], serving: 'حبة', calories: 70, protein: 6, carbs: 0.5, fat: 5 },
+  { name: 'بيضة مقلية', kw: ['fried egg'], serving: 'حبة', calories: 90, protein: 6, carbs: 0.5, fat: 7 },
+  { name: 'بيض أومليت', kw: ['omelette'], serving: 'بيضتين', calories: 220, protein: 14, carbs: 2, fat: 17 },
+  { name: 'شكشوكة', kw: ['shakshuka'], serving: 'صحن', calories: 280, protein: 15, carbs: 14, fat: 18 },
+  { name: 'بنكيك', kw: ['pancake'], serving: '3 قطع', calories: 350, protein: 8, carbs: 55, fat: 11 },
+  { name: 'كرواسون', kw: ['croissant'], serving: 'حبة', calories: 270, protein: 5, carbs: 30, fat: 14 },
+  { name: 'بسطرمة', kw: ['basterma'], serving: '50 جرام', calories: 120, protein: 18, carbs: 1, fat: 5 },
+
+  // خبز ونشويات
+  { name: 'خبز عربي', kw: ['pita bread', 'خبز'], serving: 'رغيف متوسط', calories: 140, protein: 5, carbs: 28, fat: 1 },
+  { name: 'خبز توست', kw: ['toast bread'], serving: 'شريحة', calories: 80, protein: 3, carbs: 14, fat: 1 },
+  { name: 'خبز التميس', kw: ['tamis bread'], serving: 'رغيف', calories: 280, protein: 9, carbs: 55, fat: 3 },
+  { name: 'خبز ساج', kw: ['saj bread'], serving: 'رغيف', calories: 160, protein: 5, carbs: 32, fat: 1 },
+  { name: 'رز أبيض', kw: ['white rice'], serving: 'كوب مطبوخ', calories: 200, protein: 4, carbs: 45, fat: 0.5 },
+  { name: 'رز بسمتي', kw: ['basmati rice'], serving: 'كوب مطبوخ', calories: 210, protein: 5, carbs: 45, fat: 0.5 },
+  { name: 'رز بخاري', kw: ['bukhari rice'], serving: 'كوب', calories: 260, protein: 6, carbs: 45, fat: 7 },
+  { name: 'مكرونة', kw: ['pasta'], serving: 'كوب مطبوخ', calories: 220, protein: 8, carbs: 43, fat: 1 },
+  { name: 'بطاطس مقلية', kw: ['french fries'], serving: 'حجم متوسط', calories: 320, protein: 4, carbs: 42, fat: 15 },
+  { name: 'بطاطس مسلوقة', kw: ['boiled potato'], serving: 'حبة كبيرة', calories: 130, protein: 3, carbs: 30, fat: 0.2 },
+
+  // لحوم ودواجن
+  { name: 'صدر دجاج مشوي', kw: ['grilled chicken breast'], serving: '100 جرام', calories: 165, protein: 31, carbs: 0, fat: 3.6 },
+  { name: 'دجاج كامل مشوي', kw: ['roasted chicken'], serving: '100 جرام', calories: 220, protein: 27, carbs: 0, fat: 12 },
+  { name: 'لحم بقري مشوي', kw: ['grilled beef'], serving: '100 جرام', calories: 250, protein: 26, carbs: 0, fat: 17 },
+  { name: 'لحم غنم', kw: ['lamb'], serving: '100 جرام', calories: 290, protein: 25, carbs: 0, fat: 21 },
+  { name: 'كبدة', kw: ['liver'], serving: '100 جرام', calories: 170, protein: 26, carbs: 4, fat: 5 },
+  { name: 'سمك مشوي', kw: ['grilled fish'], serving: '100 جرام', calories: 180, protein: 25, carbs: 0, fat: 8 },
+  { name: 'سمك هامور', kw: ['hamour'], serving: '100 جرام', calories: 100, protein: 22, carbs: 0, fat: 1 },
+  { name: 'سلمون', kw: ['salmon'], serving: '100 جرام', calories: 208, protein: 20, carbs: 0, fat: 13 },
+  { name: 'تونة بالماء', kw: ['tuna water'], serving: 'علبة 80جرام', calories: 110, protein: 25, carbs: 0, fat: 1 },
+  { name: 'تونة بالزيت', kw: ['tuna oil'], serving: 'علبة 80جرام', calories: 180, protein: 24, carbs: 0, fat: 9 },
+  { name: 'روبيان مشوي', kw: ['grilled shrimp'], serving: '100 جرام', calories: 100, protein: 24, carbs: 0, fat: 1.5 },
+  { name: 'كباب', kw: ['kebab'], serving: 'سيخ', calories: 220, protein: 22, carbs: 2, fat: 14 },
+  { name: 'كفتة', kw: ['kofta'], serving: 'سيخ', calories: 250, protein: 18, carbs: 3, fat: 18 },
+
+  // سلطات
+  { name: 'تبولة', kw: ['tabbouleh'], serving: 'كوب', calories: 90, protein: 3, carbs: 17, fat: 2 },
+  { name: 'فتوش', kw: ['fattoush'], serving: 'كوب', calories: 120, protein: 3, carbs: 18, fat: 5 },
+  { name: 'سلطة خضراء', kw: ['green salad'], serving: 'صحن', calories: 50, protein: 2, carbs: 8, fat: 1 },
+  { name: 'سلطة سيزر', kw: ['caesar salad'], serving: 'صحن', calories: 350, protein: 18, carbs: 12, fat: 27 },
+  { name: 'متبل', kw: ['mutabbal'], serving: '100 جرام', calories: 130, protein: 3, carbs: 9, fat: 10 },
+  { name: 'بابا غنوج', kw: ['baba ghanoush'], serving: '100 جرام', calories: 120, protein: 3, carbs: 9, fat: 8 },
+
+  // حلويات
+  { name: 'كنافة', kw: ['kunafa', 'knafeh'], serving: 'قطعة متوسطة', calories: 350, protein: 8, carbs: 50, fat: 14 },
+  { name: 'بقلاوة', kw: ['baklava'], serving: 'قطعة', calories: 320, protein: 5, carbs: 40, fat: 17 },
+  { name: 'مهلبية', kw: ['muhallabia'], serving: 'كوب', calories: 200, protein: 5, carbs: 32, fat: 6 },
+  { name: 'أم علي', kw: ['um ali'], serving: 'صحن صغير', calories: 320, protein: 8, carbs: 40, fat: 15 },
+  { name: 'لقيمات', kw: ['luqaimat'], serving: '5 حبات', calories: 280, protein: 4, carbs: 45, fat: 10 },
+  { name: 'بسبوسة', kw: ['basbousa'], serving: 'قطعة', calories: 250, protein: 4, carbs: 40, fat: 9 },
+  { name: 'هريسة', kw: ['harissa cake'], serving: 'قطعة', calories: 280, protein: 4, carbs: 42, fat: 11 },
+  { name: 'آيس كريم', kw: ['ice cream'], serving: 'كوب', calories: 200, protein: 4, carbs: 24, fat: 11 },
+  { name: 'دونات', kw: ['donut'], serving: 'حبة', calories: 250, protein: 4, carbs: 30, fat: 14 },
+  { name: 'كيك شوكولاتة', kw: ['chocolate cake'], serving: 'قطعة', calories: 350, protein: 5, carbs: 45, fat: 18 },
+
+  // فواكه
+  { name: 'تفاح', kw: ['apple'], serving: 'حبة متوسطة', calories: 95, protein: 0.5, carbs: 25, fat: 0.3 },
+  { name: 'موز', kw: ['banana'], serving: 'حبة متوسطة', calories: 105, protein: 1.3, carbs: 27, fat: 0.4 },
+  { name: 'برتقال', kw: ['orange'], serving: 'حبة متوسطة', calories: 65, protein: 1.3, carbs: 16, fat: 0.2 },
+  { name: 'تمر', kw: ['date'], serving: 'حبة', calories: 70, protein: 0.5, carbs: 18, fat: 0 },
+  { name: 'مانجو', kw: ['mango'], serving: 'حبة', calories: 200, protein: 3, carbs: 50, fat: 1 },
+  { name: 'عنب', kw: ['grapes'], serving: 'كوب', calories: 100, protein: 1, carbs: 27, fat: 0.3 },
+  { name: 'بطيخ', kw: ['watermelon'], serving: 'كوب', calories: 50, protein: 1, carbs: 12, fat: 0.2 },
+  { name: 'فراولة', kw: ['strawberry'], serving: 'كوب', calories: 50, protein: 1, carbs: 12, fat: 0.5 },
+  { name: 'أناناس', kw: ['pineapple'], serving: 'كوب', calories: 80, protein: 1, carbs: 22, fat: 0.2 },
+  { name: 'كيوي', kw: ['kiwi'], serving: 'حبة', calories: 45, protein: 1, carbs: 11, fat: 0.4 },
+
+  // مشروبات
+  { name: 'قهوة عربية', kw: ['arabic coffee'], serving: 'فنجان', calories: 5, protein: 0, carbs: 1, fat: 0 },
+  { name: 'قهوة سوداء', kw: ['black coffee'], serving: 'كوب', calories: 5, protein: 0, carbs: 0, fat: 0 },
+  { name: 'لاتيه', kw: ['latte'], serving: 'كوب وسط', calories: 180, protein: 9, carbs: 18, fat: 8 },
+  { name: 'كابتشينو', kw: ['cappuccino'], serving: 'كوب وسط', calories: 120, protein: 6, carbs: 12, fat: 6 },
+  { name: 'شاي أحمر', kw: ['black tea'], serving: 'كوب', calories: 2, protein: 0, carbs: 0, fat: 0 },
+  { name: 'شاي بحليب', kw: ['tea with milk'], serving: 'كوب', calories: 80, protein: 3, carbs: 12, fat: 3 },
+  { name: 'حليب كامل', kw: ['whole milk'], serving: 'كوب', calories: 150, protein: 8, carbs: 12, fat: 8 },
+  { name: 'حليب قليل الدسم', kw: ['low fat milk'], serving: 'كوب', calories: 100, protein: 8, carbs: 12, fat: 2.5 },
+  { name: 'لبن', kw: ['laban'], serving: 'كوب', calories: 60, protein: 5, carbs: 7, fat: 1.5 },
+  { name: 'زبادي', kw: ['yogurt'], serving: 'كوب', calories: 150, protein: 8, carbs: 11, fat: 8 },
+  { name: 'زبادي يوناني', kw: ['greek yogurt'], serving: 'كوب', calories: 130, protein: 17, carbs: 9, fat: 4 },
+  { name: 'كوكاكولا', kw: ['coca cola', 'coke'], serving: 'علبة 330مل', calories: 140, protein: 0, carbs: 39, fat: 0 },
+  { name: 'بيبسي', kw: ['pepsi'], serving: 'علبة 330مل', calories: 150, protein: 0, carbs: 41, fat: 0 },
+  { name: 'عصير برتقال', kw: ['orange juice'], serving: 'كوب', calories: 110, protein: 2, carbs: 26, fat: 0.5 },
+  { name: 'عصير تفاح', kw: ['apple juice'], serving: 'كوب', calories: 115, protein: 0.5, carbs: 28, fat: 0.3 },
+  { name: 'ريد بول', kw: ['red bull'], serving: 'علبة 250مل', calories: 110, protein: 0, carbs: 28, fat: 0 },
+
+  // خضروات
+  { name: 'خيار', kw: ['cucumber'], serving: 'حبة', calories: 30, protein: 1, carbs: 6, fat: 0.2 },
+  { name: 'طماطم', kw: ['tomato'], serving: 'حبة متوسطة', calories: 22, protein: 1, carbs: 5, fat: 0.2 },
+  { name: 'جزر', kw: ['carrot'], serving: 'حبة', calories: 25, protein: 0.6, carbs: 6, fat: 0.1 },
+  { name: 'بصل', kw: ['onion'], serving: 'حبة متوسطة', calories: 44, protein: 1, carbs: 10, fat: 0.1 },
+  { name: 'شوربة عدس', kw: ['lentil soup'], serving: 'صحن', calories: 180, protein: 12, carbs: 28, fat: 2 },
+  { name: 'شوربة دجاج', kw: ['chicken soup'], serving: 'صحن', calories: 150, protein: 12, carbs: 12, fat: 6 },
+
+  // سناكات
+  { name: 'شيبس', kw: ['chips'], serving: 'كيس 30جرام', calories: 160, protein: 2, carbs: 15, fat: 10 },
+  { name: 'بسكويت', kw: ['biscuit'], serving: 'قطعة', calories: 50, protein: 1, carbs: 7, fat: 2 },
+  { name: 'شوكولاتة', kw: ['chocolate'], serving: '30 جرام', calories: 160, protein: 2, carbs: 18, fat: 10 },
+  { name: 'كيتكات', kw: ['kitkat'], serving: '4 أصابع', calories: 210, protein: 3, carbs: 25, fat: 11 },
+  { name: 'سنيكرز', kw: ['snickers'], serving: 'قطعة', calories: 250, protein: 4, carbs: 33, fat: 12 },
+  { name: 'مكسرات مشكلة', kw: ['mixed nuts'], serving: '30 جرام', calories: 180, protein: 5, carbs: 6, fat: 16 },
+  { name: 'لوز', kw: ['almonds'], serving: '30 جرام', calories: 170, protein: 6, carbs: 6, fat: 15 },
+  { name: 'كاجو', kw: ['cashews'], serving: '30 جرام', calories: 170, protein: 5, carbs: 9, fat: 14 },
+  { name: 'فستق', kw: ['pistachio'], serving: '30 جرام', calories: 160, protein: 6, carbs: 8, fat: 13 },
+  { name: 'زبدة فول سوداني', kw: ['peanut butter'], serving: 'ملعقة كبيرة', calories: 95, protein: 4, carbs: 3, fat: 8 },
+
+  // وجبات سريعة معروفة
+  { name: 'بيتزا', kw: ['pizza'], serving: 'شريحة', calories: 285, protein: 12, carbs: 36, fat: 10 },
+  { name: 'ناجتس دجاج', kw: ['chicken nuggets'], serving: '6 قطع', calories: 270, protein: 14, carbs: 16, fat: 17 },
+  { name: 'بيج ماك', kw: ['big mac'], serving: 'حبة', calories: 550, protein: 25, carbs: 45, fat: 30 },
+  { name: 'دجاج كنتاكي', kw: ['kfc chicken'], serving: 'قطعة', calories: 320, protein: 22, carbs: 11, fat: 21 },
+  { name: 'سوشي', kw: ['sushi'], serving: '8 قطع', calories: 300, protein: 12, carbs: 50, fat: 5 },
+];
+
+// ================= Utilities =================
+const normalize = (s) => (s || '')
+  .toString().toLowerCase().trim()
+  .replace(/[إأآا]/g, 'ا')
+  .replace(/ى/g, 'ي')
+  .replace(/[ةه]/g, 'ه')
+  .replace(/[ًٌٍَُِّْـ]/g, '')
+  .replace(/\s+/g, ' ');
+
+const searchLocalDB = (query) => {
+  const q = normalize(query);
+  if (!q) return null;
+  // Exact match
+  let m = FOOD_DB.find(f => normalize(f.name) === q);
+  if (m) return m;
+  // Starts-with
+  m = FOOD_DB.find(f => normalize(f.name).startsWith(q));
+  if (m) return m;
+  // Contains
+  m = FOOD_DB.find(f => normalize(f.name).includes(q) || q.includes(normalize(f.name)));
+  if (m) return m;
+  // Keywords
+  m = FOOD_DB.find(f => (f.kw || []).some(k => {
+    const nk = normalize(k);
+    return nk.includes(q) || q.includes(nk);
+  }));
+  return m || null;
+};
+
+const todayKey = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+};
+const keyFor = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+
+const formatTime = (iso) => {
+  const d = new Date(iso);
+  const h = d.getHours(), m = String(d.getMinutes()).padStart(2,'0');
+  const period = h >= 12 ? 'م' : 'ص';
+  return `${h % 12 || 12}:${m} ${period}`;
+};
+const formatArabicDate = () => {
+  const t = new Date();
+  return `${AR_DAYS[t.getDay()]}، ${t.getDate()} ${AR_MONTHS[t.getMonth()]}`;
+};
+
+const calcTotals = (meals = []) =>
+  meals.reduce((a, m) => ({
+    calories: a.calories + (m.calories || 0),
+    protein: a.protein + (m.protein || 0),
+    carbs: a.carbs + (m.carbs || 0),
+    fat: a.fat + (m.fat || 0),
+  }), { calories: 0, protein: 0, carbs: 0, fat: 0 });
+
+const store = {
+  get: (k) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
+};
+
+// ================= Inline SVG Icons =================
+const Svg = ({ children, size = 18, color = 'currentColor', sw = 2 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">{children}</svg>
+);
+const IcSearch = (p) => <Svg {...p}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></Svg>;
+const IcPlus = (p) => <Svg {...p}><path d="M12 5v14M5 12h14"/></Svg>;
+const IcMinus = (p) => <Svg {...p}><path d="M5 12h14"/></Svg>;
+const IcX = (p) => <Svg {...p}><path d="M18 6 6 18M6 6l12 12"/></Svg>;
+const IcTrash = (p) => <Svg {...p}><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></Svg>;
+const IcScan = (p) => <Svg {...p}><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M11 8v8M15 8v8"/></Svg>;
+const IcSettings = (p) => <Svg {...p}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></Svg>;
+const IcKeyboard = (p) => <Svg {...p}><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h.01M12 14h.01M16 14h.01M7 18h10"/></Svg>;
+const IcAlert = (p) => <Svg {...p}><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></Svg>;
+const IcLoader = (p) => <Svg {...p}><path d="M21 12a9 9 0 1 1-6.219-8.56"/></Svg>;
+const IcBeef = (p) => <Svg {...p}><circle cx="12.5" cy="8.5" r="2.5"/><path d="M12.5 2a6.5 6.5 0 0 0-6.22 4.6c-1.1 3.13-.78 3.9-3.18 6.08A3 3 0 0 0 5 18c4 0 8.4-1.8 11.4-4.3A6.5 6.5 0 0 0 12.5 2Z"/><path d="m18.5 6 2.19 4.5a6.48 6.48 0 0 1 .31 2 6.49 6.49 0 0 1-2.6 5.2C15.4 20.2 11 22 7 22a3 3 0 0 1-2.68-4.34l.78-1.55"/></Svg>;
+const IcWheat = (p) => <Svg {...p}><path d="M2 22 16 8M3.47 12.53 5 11l1.53 1.53a3.5 3.5 0 0 1 0 4.94L5 19l-1.53-1.53a3.5 3.5 0 0 1 0-4.94ZM7.47 8.53 9 7l1.53 1.53a3.5 3.5 0 0 1 0 4.94L9 15l-1.53-1.53a3.5 3.5 0 0 1 0-4.94ZM11.47 4.53 13 3l1.53 1.53a3.5 3.5 0 0 1 0 4.94L13 11l-1.53-1.53a3.5 3.5 0 0 1 0-4.94ZM20 2h2v2a4 4 0 0 1-4 4h-2V6a4 4 0 0 1 4-4Z"/></Svg>;
+const IcDroplet = (p) => <Svg {...p}><path d="M12 2.69c-3 3.11-7 7.83-7 12a7 7 0 0 0 14 0c0-4.17-4-8.89-7-12Z"/></Svg>;
+const IcEdit = (p) => <Svg {...p}><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></Svg>;
+
+// ================= Components =================
+function App() {
+  const [view, setView] = useState('today');
+  const [todayMeals, setTodayMeals] = useState([]);
+  const [weekData, setWeekData] = useState([]);
+  const [monthData, setMonthData] = useState([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchResult, setSearchResult] = useState(null);
+  const [searchError, setSearchError] = useState('');
+  const [manualForm, setManualForm] = useState(null);
+  const [goals, setGoals] = useState({ calories: 2000, protein: 150, carbs: 230, fat: 65 });
+  const [showGoals, setShowGoals] = useState(false);
+  const [tempGoals, setTempGoals] = useState(goals);
+
+  // Scanner state
+  const [showScanner, setShowScanner] = useState(false);
+  const [scanStatus, setScanStatus] = useState('');
+  const [scannedCode, setScannedCode] = useState('');
+  const [manualBarcode, setManualBarcode] = useState('');
+  const [manualEntry, setManualEntry] = useState(false);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const detectorRef = useRef(null);
+  const scanningRef = useRef(false);
+  const inputRef = useRef(null);
+
+  const dKey = `day:${todayKey()}`;
+
+  useEffect(() => {
+    const d = store.get(dKey);
+    if (d?.meals) setTodayMeals(d.meals);
+    const g = store.get('settings:goals');
+    if (g) { setGoals(g); setTempGoals(g); }
+  }, []);
+
+  useEffect(() => {
+    if (view === 'week') loadRange(7, setWeekData);
+    else if (view === 'month') loadRange(30, setMonthData);
+  }, [view]);
+
+  const loadRange = (numDays, setter) => {
+    const arr = [];
+    const today = new Date();
+    for (let i = numDays - 1; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(d.getDate() - i);
+      const data = store.get(`day:${keyFor(d)}`);
+      const meals = data?.meals || [];
+      arr.push({
+        date: keyFor(d),
+        label: numDays === 7 ? AR_DAYS_SHORT[d.getDay()] : String(d.getDate()),
+        full: `${d.getDate()} ${AR_MONTHS[d.getMonth()]}`,
+        ...calcTotals(meals),
+      });
+    }
+    setter(arr);
+  };
+
+  // ================= Food Search =================
+  const handleSearch = async () => {
+    const q = searchTerm.trim();
+    if (!q || q.startsWith('باركود:')) return;
+    setSearching(true);
+    setSearchError('');
+    setSearchResult(null);
+
+    // 1. Try local DB
+    const local = searchLocalDB(q);
+    if (local) {
+      setSearchResult({ ...local, quantity: 1, source: 'محلي' });
+      setSearching(false);
+      return;
+    }
+
+    // 2. Try Open Food Facts text search
+    try {
+      const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=5&fields=product_name,product_name_ar,product_name_en,brands,serving_size,nutriments`;
+      const res = await fetch(url);
+      const data = await res.json();
+      const products = (data.products || []).filter(p => {
+        const n = p.nutriments || {};
+        return (n['energy-kcal_100g'] || n['energy-kcal_serving']);
+      });
+      if (products.length > 0) {
+        const p = products[0];
+        const n = p.nutriments || {};
+        const hasServing = n['energy-kcal_serving'] != null;
+        const calories = Math.round(n['energy-kcal_serving'] ?? n['energy-kcal_100g'] ?? 0);
+        const protein = +((n.proteins_serving ?? n.proteins_100g ?? 0)).toFixed(1);
+        const carbs = +((n.carbohydrates_serving ?? n.carbohydrates_100g ?? 0)).toFixed(1);
+        const fat = +((n.fat_serving ?? n.fat_100g ?? 0)).toFixed(1);
+        const serving = p.serving_size || (hasServing ? 'حصة واحدة' : '100 جرام');
+        const brand = p.brands ? ` (${p.brands.split(',')[0].trim()})` : '';
+        const name = (p.product_name_ar || p.product_name_en || p.product_name || q) + brand;
+        if (calories > 0) {
+          setSearchResult({ name, serving, calories, protein, carbs, fat, quantity: 1, source: 'OFF' });
+          setSearching(false);
+          return;
+        }
+      }
+    } catch (e) { console.warn(e); }
+
+    // 3. Fallback: manual entry form
+    setSearchError('ما لقيت "' + q + '" في قاعدة البيانات. أضفها يدوياً:');
+    setManualForm({ name: q, serving: 'حصة واحدة', calories: '', protein: '', carbs: '', fat: '' });
+    setSearching(false);
+  };
+
+  const adjustQty = (delta) => {
+    if (!searchResult) return;
+    const newQty = Math.max(0.25, +(searchResult.quantity + delta).toFixed(2));
+    setSearchResult({ ...searchResult, quantity: newQty });
+  };
+
+  const addMeal = async () => {
+    if (!searchResult) return;
+    const q = searchResult.quantity;
+    const meal = {
+      id: Date.now().toString() + Math.random().toString(36).slice(2,6),
+      name: searchResult.name,
+      serving: searchResult.serving,
+      quantity: q,
+      calories: Math.round(searchResult.calories * q),
+      protein: Math.round(searchResult.protein * q * 10) / 10,
+      carbs: Math.round(searchResult.carbs * q * 10) / 10,
+      fat: Math.round(searchResult.fat * q * 10) / 10,
+      time: new Date().toISOString(),
+    };
+    const newMeals = [meal, ...todayMeals];
+    setTodayMeals(newMeals);
+    store.set(dKey, { meals: newMeals });
+    setSearchResult(null);
+    setSearchTerm('');
+    setSearchError('');
+  };
+
+  const addManualMeal = () => {
+    if (!manualForm.name.trim() || !manualForm.calories) return;
+    const cal = +manualForm.calories || 0;
+    const meal = {
+      id: Date.now().toString() + Math.random().toString(36).slice(2,6),
+      name: manualForm.name.trim(),
+      serving: manualForm.serving || 'حصة',
+      quantity: 1,
+      calories: Math.round(cal),
+      protein: +(+manualForm.protein || 0).toFixed(1),
+      carbs: +(+manualForm.carbs || 0).toFixed(1),
+      fat: +(+manualForm.fat || 0).toFixed(1),
+      time: new Date().toISOString(),
+    };
+    const newMeals = [meal, ...todayMeals];
+    setTodayMeals(newMeals);
+    store.set(dKey, { meals: newMeals });
+    setManualForm(null);
+    setSearchTerm('');
+    setSearchError('');
+  };
+
+  const deleteMeal = (id) => {
+    const newMeals = todayMeals.filter((m) => m.id !== id);
+    setTodayMeals(newMeals);
+    store.set(dKey, { meals: newMeals });
+  };
+
+  const saveGoals = () => {
+    const validated = {
+      calories: +tempGoals.calories || 2000,
+      protein: +tempGoals.protein || 150,
+      carbs: +tempGoals.carbs || 230,
+      fat: +tempGoals.fat || 65,
+    };
+    setGoals(validated);
+    setShowGoals(false);
+    store.set('settings:goals', validated);
+  };
+
+  // ================= Scanner =================
+  const openScanner = async () => {
+    setShowScanner(true);
+    setManualEntry(false);
+    setScannedCode('');
+    setSearchError('');
+    setScanStatus('جارٍ تشغيل الكاميرا...');
+
+    if (!('BarcodeDetector' in window)) {
+      setScanStatus('متصفحك لا يدعم مسح الباركود تلقائياً.');
+      setManualEntry(true);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setTimeout(async () => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.setAttribute('playsinline', 'true');
+          try { await videoRef.current.play(); } catch {}
+          detectorRef.current = new window.BarcodeDetector({
+            formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf'],
+          });
+          setScanStatus('وجّه الكاميرا للباركود');
+          scanningRef.current = true;
+          scanLoop();
+        }
+      }, 100);
+    } catch (e) {
+      console.error(e);
+      setScanStatus('لم أستطع فتح الكاميرا. اسمح بالوصول من إعدادات Safari، أو أدخل الرقم يدوياً.');
+    }
+  };
+
+  const scanLoop = async () => {
+    if (!scanningRef.current || !videoRef.current || !detectorRef.current) return;
+    try {
+      const barcodes = await detectorRef.current.detect(videoRef.current);
+      if (barcodes && barcodes.length > 0) {
+        const code = barcodes[0].rawValue;
+        setScannedCode(code);
+        await new Promise(r => setTimeout(r, 100));
+        stopScanner();
+        await lookupBarcode(code);
+        return;
+      }
+    } catch {}
+    if (scanningRef.current) requestAnimationFrame(scanLoop);
+  };
+
+  const stopScanner = () => {
+    scanningRef.current = false;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
+    setShowScanner(false);
+  };
+
+  const lookupBarcode = async (code) => {
+    setSearching(true);
+    setSearchError('');
+    setSearchResult(null);
+    setManualForm(null);
+    setSearchTerm(`باركود: ${code}`);
+    try {
+      const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json`);
+      const data = await res.json();
+      if (data.status !== 1 || !data.product) {
+        setSearchError(`ما لقيت منتج بهذا الباركود (${code}). أضف القيم يدوياً:`);
+        setManualForm({ name: `منتج ${code}`, serving: 'حصة واحدة', calories: '', protein: '', carbs: '', fat: '' });
+        setSearchTerm('');
+        setSearching(false);
+        return;
+      }
+      const p = data.product;
+      const n = p.nutriments || {};
+      const hasServing = n['energy-kcal_serving'] != null;
+      const calories = Math.round(n['energy-kcal_serving'] ?? n['energy-kcal_100g'] ?? 0);
+      const protein = +((n.proteins_serving ?? n.proteins_100g ?? 0)).toFixed(1);
+      const carbs = +((n.carbohydrates_serving ?? n.carbohydrates_100g ?? 0)).toFixed(1);
+      const fat = +((n.fat_serving ?? n.fat_100g ?? 0)).toFixed(1);
+      const serving = p.serving_size || (hasServing ? 'حصة واحدة' : '100 جرام');
+      const brand = p.brands ? ` (${p.brands.split(',')[0].trim()})` : '';
+      const name = (p.product_name_ar || p.product_name_en || p.product_name || 'منتج') + brand;
+      if (calories === 0 && protein === 0 && carbs === 0 && fat === 0) {
+        setSearchError(`لقيت المنتج "${name}" لكن بدون بيانات غذائية. أدخلها يدوياً:`);
+        setManualForm({ name, serving, calories: '', protein: '', carbs: '', fat: '' });
+        setSearchTerm('');
+        setSearching(false);
+        return;
+      }
+      setSearchResult({ name, serving, calories, protein, carbs, fat, quantity: 1, source: 'باركود' });
+      setSearchTerm(name);
+    } catch (e) {
+      setSearchError('خطأ في الاتصال. تأكد من الإنترنت.');
+      setSearchTerm('');
+    }
+    setSearching(false);
+  };
+
+  const submitManualBarcode = () => {
+    if (!manualBarcode.trim()) return;
+    stopScanner();
+    lookupBarcode(manualBarcode.trim());
+    setManualBarcode('');
+  };
+
+  useEffect(() => () => stopScanner(), []);
+
+  const totals = calcTotals(todayMeals);
+  const calPct = Math.min(100, (totals.calories / goals.calories) * 100);
+
+  // ================= Sub-components =================
+  const Ring = ({ percent, size = 180, stroke = 12, children }) => {
+    const r = (size - stroke) / 2;
+    const c = 2 * Math.PI * r;
+    const dash = (percent / 100) * c;
+    return (
+      <div className="relative" style={{ width: size, height: size }}>
+        <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
+          <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={COLORS.border} strokeWidth={stroke}/>
+          <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={COLORS.accent} strokeWidth={stroke}
+            strokeLinecap="round" strokeDasharray={`${dash} ${c}`}
+            style={{ transition: 'stroke-dasharray 0.6s ease' }}/>
+        </svg>
+        <div className="absolute inset-0 flex items-center justify-center">{children}</div>
+      </div>
+    );
+  };
+
+  const MacroBar = ({ label, value, goal, color, icon: Icon }) => {
+    const pct = Math.min(100, (value / goal) * 100);
+    return (
+      <div className="flex-1 rounded-2xl p-3" style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+        <div className="flex items-center justify-between mb-2">
+          <Icon size={14} color={color} />
+          <span className="text-[10px]" style={{ color: COLORS.mute }}>{label}</span>
+        </div>
+        <div className="flex items-baseline gap-1 mb-2">
+          <span className="text-lg font-bold tabular-nums">{Math.round(value)}</span>
+          <span className="text-[10px] tabular-nums" style={{ color: COLORS.mute }}>/ {goal}جم</span>
+        </div>
+        <div className="h-1 rounded-full overflow-hidden" style={{ backgroundColor: COLORS.border }}>
+          <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: color, transition: 'width 0.5s' }} />
+        </div>
+      </div>
+    );
+  };
+
+  // ================= Render =================
+  return (
+    <div className="min-h-screen pb-24" style={{
+      backgroundImage: `radial-gradient(circle at 20% 0%, rgba(212,255,58,0.04) 0%, transparent 50%), radial-gradient(circle at 80% 100%, rgba(255,136,102,0.03) 0%, transparent 50%)`,
+    }}>
+      {/* Header */}
+      <div className="px-5 pt-6 pb-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-xs uppercase" style={{ color: COLORS.mute, letterSpacing: '0.15em' }}>
+              {formatArabicDate()}
+            </p>
+            <h1 className="text-2xl font-extrabold mt-1">سعراتي</h1>
+          </div>
+          <button onClick={() => { setTempGoals(goals); setShowGoals(true); }}
+            className="p-2 rounded-full active:scale-95 transition-transform"
+            style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+            <IcSettings size={16} color={COLORS.mute} />
+          </button>
+        </div>
+      </div>
+
+      {/* Today summary */}
+      {view === 'today' && (
+        <div className="px-5">
+          <div className="rounded-3xl p-5 mb-3" style={{
+            backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}`,
+            backgroundImage: 'linear-gradient(180deg, rgba(212,255,58,0.04) 0%, transparent 100%)'
+          }}>
+            <div className="flex items-center justify-center mb-4">
+              <Ring percent={calPct} size={180} stroke={12}>
+                <div className="text-center">
+                  <div className="text-[10px] uppercase" style={{ color: COLORS.mute, letterSpacing: '0.15em' }}>السعرات</div>
+                  <div className="text-4xl font-extrabold tabular-nums leading-tight">{Math.round(totals.calories)}</div>
+                  <div className="text-xs tabular-nums" style={{ color: COLORS.mute }}>من {goals.calories}</div>
+                  <div className="text-[11px] mt-1 font-bold tabular-nums" style={{ color: COLORS.accent }}>
+                    {Math.max(0, goals.calories - Math.round(totals.calories))} متبقي
+                  </div>
+                </div>
+              </Ring>
+            </div>
+            <div className="flex gap-2">
+              <MacroBar label="بروتين" value={totals.protein} goal={goals.protein} color={COLORS.protein} icon={IcBeef} />
+              <MacroBar label="كارب" value={totals.carbs} goal={goals.carbs} color={COLORS.carbs} icon={IcWheat} />
+              <MacroBar label="دهون" value={totals.fat} goal={goals.fat} color={COLORS.fat} icon={IcDroplet} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tabs */}
+      <div className="px-5 mb-4">
+        <div className="flex rounded-2xl p-1" style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+          {[{id:'today',l:'اليوم'},{id:'week',l:'الأسبوع'},{id:'month',l:'الشهر'}].map(t => (
+            <button key={t.id} onClick={() => setView(t.id)}
+              className="flex-1 py-2.5 rounded-xl text-sm font-bold transition-all"
+              style={{
+                backgroundColor: view === t.id ? COLORS.accent : 'transparent',
+                color: view === t.id ? '#0a0a0a' : COLORS.mute,
+              }}>
+              {t.l}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {view === 'today' && (
+        <div className="px-5">
+          {/* Search */}
+          <div className="rounded-2xl p-4 mb-3" style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+            <div className="flex items-center gap-2 mb-3">
+              <div className="flex-1 flex items-center gap-2 px-3 py-3 rounded-xl"
+                style={{ backgroundColor: COLORS.bg, border: `1px solid ${COLORS.border}` }}>
+                <IcSearch size={16} color={COLORS.mute} />
+                <input ref={inputRef} value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+                  placeholder="اكتب اسم الوجبة... (مثال: كبسة لحم)"
+                  className="flex-1 bg-transparent outline-none text-sm placeholder:opacity-50" />
+                {searchTerm && (
+                  <button onClick={() => { setSearchTerm(''); setSearchResult(null); setSearchError(''); setManualForm(null); }}>
+                    <IcX size={14} color={COLORS.mute} />
+                  </button>
+                )}
+              </div>
+              <button onClick={openScanner}
+                className="p-3 rounded-xl active:scale-95 transition-transform"
+                style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+                <IcScan size={18} color={COLORS.accent} />
+              </button>
+              <button onClick={handleSearch}
+                disabled={searching || !searchTerm.trim() || searchTerm.startsWith('باركود:')}
+                className="px-4 py-3 rounded-xl font-bold text-sm disabled:opacity-40 active:scale-95 transition-transform"
+                style={{ backgroundColor: COLORS.accent, color: '#0a0a0a' }}>
+                {searching ? <span className="animate-spin inline-block"><IcLoader size={16} color="#0a0a0a" /></span> : 'بحث'}
+              </button>
+            </div>
+
+            {searchError && (
+              <div className="text-xs py-2 px-3 rounded-lg mb-2 fade-in"
+                style={{ backgroundColor: 'rgba(255,107,107,0.1)', color: COLORS.danger }}>
+                {searchError}
+              </div>
+            )}
+
+            {/* Search Result */}
+            {searchResult && (
+              <div className="rounded-xl p-3 mt-2 fade-in"
+                style={{ backgroundColor: COLORS.bg, border: `1px solid ${COLORS.accent}40` }}>
+                <div className="flex items-start justify-between mb-2">
+                  <div>
+                    <h3 className="font-bold text-base">{searchResult.name}</h3>
+                    <p className="text-xs" style={{ color: COLORS.mute }}>
+                      {searchResult.serving}
+                      {searchResult.source && <span className="opacity-60"> • {searchResult.source}</span>}
+                    </p>
+                  </div>
+                  <button onClick={() => setSearchResult(null)} className="p-1">
+                    <IcX size={14} color={COLORS.mute} />
+                  </button>
+                </div>
+                <div className="flex items-center justify-between mb-3 mt-3">
+                  <span className="text-xs" style={{ color: COLORS.mute }}>عدد الحصص</span>
+                  <div className="flex items-center gap-3">
+                    <button onClick={() => adjustQty(-0.5)}
+                      className="w-8 h-8 rounded-full font-bold flex items-center justify-center active:scale-90 transition-transform"
+                      style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+                      <IcMinus size={14} />
+                    </button>
+                    <span className="font-bold tabular-nums min-w-[40px] text-center">{searchResult.quantity}</span>
+                    <button onClick={() => adjustQty(0.5)}
+                      className="w-8 h-8 rounded-full font-bold flex items-center justify-center active:scale-90 transition-transform"
+                      style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+                      <IcPlus size={14} />
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-2 mb-3">
+                  <div className="text-center">
+                    <div className="text-[10px]" style={{ color: COLORS.mute }}>سعرات</div>
+                    <div className="font-bold tabular-nums text-sm" style={{ color: COLORS.accent }}>
+                      {Math.round(searchResult.calories * searchResult.quantity)}
+                    </div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-[10px]" style={{ color: COLORS.mute }}>بروتين</div>
+                    <div className="font-bold tabular-nums text-sm" style={{ color: COLORS.protein }}>
+                      {(searchResult.protein * searchResult.quantity).toFixed(1)}
+                    </div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-[10px]" style={{ color: COLORS.mute }}>كارب</div>
+                    <div className="font-bold tabular-nums text-sm" style={{ color: COLORS.carbs }}>
+                      {(searchResult.carbs * searchResult.quantity).toFixed(1)}
+                    </div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-[10px]" style={{ color: COLORS.mute }}>دهون</div>
+                    <div className="font-bold tabular-nums text-sm" style={{ color: COLORS.fat }}>
+                      {(searchResult.fat * searchResult.quantity).toFixed(1)}
+                    </div>
+                  </div>
+                </div>
+                <button onClick={addMeal}
+                  className="w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 active:scale-95 transition-transform"
+                  style={{ backgroundColor: COLORS.accent, color: '#0a0a0a' }}>
+                  <IcPlus size={16} color="#0a0a0a"/> إضافة للسجل
+                </button>
+              </div>
+            )}
+
+            {/* Manual Form */}
+            {manualForm && (
+              <div className="rounded-xl p-3 mt-2 fade-in"
+                style={{ backgroundColor: COLORS.bg, border: `1px solid ${COLORS.border}` }}>
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <IcEdit size={14} color={COLORS.accent} />
+                    <h3 className="font-bold text-sm">إدخال يدوي</h3>
+                  </div>
+                  <button onClick={() => setManualForm(null)}><IcX size={14} color={COLORS.mute} /></button>
+                </div>
+                <div className="space-y-2">
+                  <input type="text" placeholder="اسم الوجبة" value={manualForm.name}
+                    onChange={(e) => setManualForm({...manualForm, name: e.target.value})}
+                    className="w-full px-3 py-2 rounded-lg text-sm outline-none"
+                    style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}`, color: COLORS.text }} />
+                  <input type="text" placeholder="وصف الحصة (اختياري)" value={manualForm.serving}
+                    onChange={(e) => setManualForm({...manualForm, serving: e.target.value})}
+                    className="w-full px-3 py-2 rounded-lg text-sm outline-none"
+                    style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}`, color: COLORS.text }} />
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      {k:'calories', l:'سعرات', c: COLORS.accent},
+                      {k:'protein', l:'بروتين (جم)', c: COLORS.protein},
+                      {k:'carbs', l:'كارب (جم)', c: COLORS.carbs},
+                      {k:'fat', l:'دهون (جم)', c: COLORS.fat},
+                    ].map(f => (
+                      <div key={f.k}>
+                        <label className="text-[10px] mr-1" style={{color: COLORS.mute}}>{f.l}</label>
+                        <input type="number" inputMode="decimal" placeholder="0" value={manualForm[f.k]}
+                          onChange={(e) => setManualForm({...manualForm, [f.k]: e.target.value})}
+                          className="w-full px-3 py-2 rounded-lg text-sm font-bold tabular-nums outline-none text-center"
+                          style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}`, color: f.c }} />
+                      </div>
+                    ))}
+                  </div>
+                  <button onClick={addManualMeal}
+                    disabled={!manualForm.name.trim() || !manualForm.calories}
+                    className="w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-40 active:scale-95 transition-transform mt-2"
+                    style={{ backgroundColor: COLORS.accent, color: '#0a0a0a' }}>
+                    <IcPlus size={16} color="#0a0a0a" /> حفظ وإضافة
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Meals list */}
+          <div className="flex items-center justify-between mb-3 px-1">
+            <h2 className="font-bold text-sm">وجبات اليوم</h2>
+            <span className="text-xs tabular-nums" style={{ color: COLORS.mute }}>
+              {todayMeals.length} {todayMeals.length === 1 ? 'وجبة' : 'وجبات'}
+            </span>
+          </div>
+          {todayMeals.length === 0 ? (
+            <div className="rounded-2xl py-10 text-center"
+              style={{ backgroundColor: COLORS.cardSolid, border: `1px dashed ${COLORS.border}` }}>
+              <div className="opacity-50 text-5xl mb-2">🍽️</div>
+              <p className="text-sm" style={{ color: COLORS.mute }}>ما سجّلت أي وجبة بعد</p>
+              <p className="text-xs mt-1" style={{ color: COLORS.mute }}>ابحث عن وجبتك بالأعلى</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {todayMeals.map(m => (
+                <div key={m.id} className="rounded-2xl p-4 flex items-center gap-3 fade-in"
+                  style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-baseline gap-2 mb-1">
+                      <h3 className="font-bold text-sm truncate">{m.name}</h3>
+                      <span className="text-[10px] flex-shrink-0" style={{ color: COLORS.mute }}>{formatTime(m.time)}</span>
+                    </div>
+                    <p className="text-[11px] mb-2" style={{ color: COLORS.mute }}>
+                      {m.quantity}× {m.serving}
+                    </p>
+                    <div className="flex gap-3 text-[11px] tabular-nums">
+                      <span style={{ color: COLORS.protein }}>ب {m.protein}</span>
+                      <span style={{ color: COLORS.carbs }}>ك {m.carbs}</span>
+                      <span style={{ color: COLORS.fat }}>د {m.fat}</span>
+                    </div>
+                  </div>
+                  <div className="text-left flex-shrink-0">
+                    <div className="font-extrabold text-lg tabular-nums" style={{ color: COLORS.accent }}>{m.calories}</div>
+                    <div className="text-[10px]" style={{ color: COLORS.mute }}>سعرة</div>
+                  </div>
+                  <button onClick={() => deleteMeal(m.id)}
+                    className="p-2 rounded-lg flex-shrink-0 active:scale-90 transition-transform"
+                    style={{ backgroundColor: COLORS.bg, border: `1px solid ${COLORS.border}` }}>
+                    <IcTrash size={14} color={COLORS.mute} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {(view === 'week' || view === 'month') && (
+        <RangeView data={view === 'week' ? weekData : monthData} goal={goals.calories} view={view} />
+      )}
+
+      {/* Scanner Modal */}
+      {showScanner && (
+        <div className="fixed inset-0 z-50 flex flex-col" style={{ backgroundColor: '#000' }}>
+          <div className="flex items-center justify-between px-5 py-4 pt-safe">
+            <button onClick={stopScanner}
+              className="p-2 rounded-full"
+              style={{ backgroundColor: 'rgba(255,255,255,0.1)' }}>
+              <IcX size={20} color="#fff"/>
+            </button>
+            <h2 className="font-bold text-white">مسح الباركود</h2>
+            <button onClick={() => setManualEntry(!manualEntry)}
+              className="p-2 rounded-full"
+              style={{ backgroundColor: 'rgba(255,255,255,0.1)' }}>
+              <IcKeyboard size={18} color="#fff" />
+            </button>
+          </div>
+          {!manualEntry ? (
+            <div className="flex-1 relative overflow-hidden flex items-center justify-center">
+              <video ref={videoRef} autoPlay playsInline muted
+                className="absolute inset-0 w-full h-full object-cover" />
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <div className="relative" style={{ width: '80%', maxWidth: 320, aspectRatio: '1.6' }}>
+                  <div className="absolute" style={{ width: 28, height: 28, top: 0, left: 0, borderTop: `3px solid ${COLORS.accent}`, borderLeft: `3px solid ${COLORS.accent}`, borderTopLeftRadius: 12 }} />
+                  <div className="absolute" style={{ width: 28, height: 28, top: 0, right: 0, borderTop: `3px solid ${COLORS.accent}`, borderRight: `3px solid ${COLORS.accent}`, borderTopRightRadius: 12 }} />
+                  <div className="absolute" style={{ width: 28, height: 28, bottom: 0, left: 0, borderBottom: `3px solid ${COLORS.accent}`, borderLeft: `3px solid ${COLORS.accent}`, borderBottomLeftRadius: 12 }} />
+                  <div className="absolute" style={{ width: 28, height: 28, bottom: 0, right: 0, borderBottom: `3px solid ${COLORS.accent}`, borderRight: `3px solid ${COLORS.accent}`, borderBottomRightRadius: 12 }} />
+                  <div className="absolute left-4 right-4" style={{
+                    height: 2, backgroundColor: COLORS.accent,
+                    boxShadow: `0 0 12px ${COLORS.accent}`,
+                    animation: 'scanline 2s ease-in-out infinite', top: '50%',
+                  }} />
+                </div>
+              </div>
+              <div className="absolute bottom-0 left-0 right-0 p-6 text-center"
+                style={{ backgroundImage: 'linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.8) 70%)' }}>
+                {scannedCode ? (
+                  <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full"
+                    style={{ backgroundColor: COLORS.accent, color: '#0a0a0a' }}>
+                    <span className="font-bold tabular-nums">✓ {scannedCode}</span>
+                  </div>
+                ) : (
+                  <p className="text-sm text-white opacity-90">{scanStatus || 'وجّه الكاميرا للباركود'}</p>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1 px-6 py-10 flex flex-col items-center">
+              <div className="w-20 h-20 rounded-2xl flex items-center justify-center mb-5"
+                style={{ backgroundColor: 'rgba(212,255,58,0.1)', border: `1px solid ${COLORS.accent}40` }}>
+                <IcKeyboard size={32} color={COLORS.accent} />
+              </div>
+              <h3 className="text-white font-bold mb-1">إدخال يدوي</h3>
+              <p className="text-xs mb-6 text-center" style={{ color: '#888' }}>
+                اكتب رقم الباركود اللي تحت الخطوط (8 أو 13 رقم)
+              </p>
+              <input type="text" inputMode="numeric" value={manualBarcode}
+                onChange={(e) => setManualBarcode(e.target.value.replace(/\D/g, ''))}
+                onKeyDown={(e) => e.key === 'Enter' && submitManualBarcode()}
+                placeholder="0000000000000" autoFocus
+                className="w-full max-w-xs text-center py-4 rounded-xl text-lg font-bold tabular-nums tracking-widest outline-none mb-4"
+                style={{ backgroundColor: '#1a1a16', border: `1px solid ${COLORS.border}`, color: COLORS.text }} />
+              <button onClick={submitManualBarcode} disabled={!manualBarcode.trim()}
+                className="w-full max-w-xs py-3 rounded-xl font-bold text-sm disabled:opacity-40 active:scale-95 transition-transform"
+                style={{ backgroundColor: COLORS.accent, color: '#0a0a0a' }}>
+                بحث عن المنتج
+              </button>
+              {!('BarcodeDetector' in window) && (
+                <div className="mt-6 text-center max-w-xs">
+                  <div className="inline-flex items-start gap-2 text-xs p-3 rounded-xl"
+                    style={{ backgroundColor: 'rgba(255,184,77,0.08)', border: '1px solid rgba(255,184,77,0.3)', color: '#FFB84D' }}>
+                    <IcAlert size={14} color="#FFB84D" />
+                    <span className="text-right">متصفحك ما يدعم مسح الباركود بالكاميرا. حدّث Safari لـ iOS 17+ أو استخدم Chrome.</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Goals Modal */}
+      {showGoals && (
+        <div className="fixed inset-0 flex items-end justify-center z-50"
+          style={{ backgroundColor: 'rgba(0,0,0,0.7)' }}
+          onClick={() => setShowGoals(false)}>
+          <div className="w-full max-w-md rounded-t-3xl p-6 pb-10 slide-up"
+            style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}
+            onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-5">
+              <h2 className="text-xl font-extrabold">أهدافي اليومية</h2>
+              <button onClick={() => setShowGoals(false)}><IcX size={20} color={COLORS.mute} /></button>
+            </div>
+            {[
+              { k:'calories', l:'السعرات', u:'سعرة', c: COLORS.accent },
+              { k:'protein', l:'البروتين', u:'جم', c: COLORS.protein },
+              { k:'carbs', l:'الكاربوهيدرات', u:'جم', c: COLORS.carbs },
+              { k:'fat', l:'الدهون', u:'جم', c: COLORS.fat },
+            ].map(g => (
+              <div key={g.k} className="flex items-center justify-between py-3" style={{ borderBottom: `1px solid ${COLORS.border}` }}>
+                <div>
+                  <div className="text-sm font-bold">{g.l}</div>
+                  <div className="text-xs" style={{ color: COLORS.mute }}>هدف يومي</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input type="number" inputMode="numeric" value={tempGoals[g.k]}
+                    onChange={(e) => setTempGoals({ ...tempGoals, [g.k]: +e.target.value || 0 })}
+                    className="w-20 text-center py-2 rounded-lg font-bold tabular-nums outline-none"
+                    style={{ backgroundColor: COLORS.bg, border: `1px solid ${COLORS.border}`, color: g.c }} />
+                  <span className="text-xs w-10" style={{ color: COLORS.mute }}>{g.u}</span>
+                </div>
+              </div>
+            ))}
+            <button onClick={saveGoals}
+              className="w-full mt-5 py-3 rounded-xl font-bold text-sm active:scale-95 transition-transform"
+              style={{ backgroundColor: COLORS.accent, color: '#0a0a0a' }}>
+              حفظ
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ================= RangeView (Week/Month) =================
+function RangeView({ data, goal, view }) {
+  const total = data.reduce((a, d) => a + d.calories, 0);
+  const days = data.filter(d => d.calories > 0).length;
+  const avg = days > 0 ? Math.round(total / days) : 0;
+  const totalP = data.reduce((a, d) => a + d.protein, 0);
+  const totalC = data.reduce((a, d) => a + d.carbs, 0);
+  const totalF = data.reduce((a, d) => a + d.fat, 0);
+  const maxCal = Math.max(...data.map(d => d.calories), goal * 1.2);
+
+  return (
+    <div className="px-5">
+      <div className="rounded-3xl p-5 mb-3" style={{
+        backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}`,
+        backgroundImage: 'linear-gradient(180deg, rgba(212,255,58,0.05) 0%, transparent 100%)'
+      }}>
+        <p className="text-[10px] uppercase mb-1" style={{ color: COLORS.mute, letterSpacing: '0.15em' }}>
+          إجمالي {view === 'week' ? 'الأسبوع' : 'الشهر'}
+        </p>
+        <div className="flex items-baseline gap-2 mb-1">
+          <span className="text-4xl font-extrabold tabular-nums">{total.toLocaleString('en-US')}</span>
+          <span className="text-sm" style={{ color: COLORS.mute }}>سعرة</span>
+        </div>
+        <p className="text-xs" style={{ color: COLORS.mute }}>
+          متوسط <span className="font-bold tabular-nums" style={{ color: COLORS.accent }}>{avg}</span> سعرة يومياً
+          • <span className="tabular-nums">{days}</span> {days === 1 ? 'يوم مسجّل' : 'أيام مسجّلة'}
+        </p>
+      </div>
+
+      <div className="rounded-2xl p-4 mb-3"
+        style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+        <h3 className="text-xs font-bold mb-3" style={{ color: COLORS.mute }}>السعرات اليومية</h3>
+        <SimpleBarChart data={data} goal={goal} maxCal={maxCal} view={view} />
+        <div className="flex items-center gap-4 mt-3 text-[10px]" style={{ color: COLORS.mute }}>
+          <div className="flex items-center gap-1">
+            <div className="w-2 h-2 rounded-sm" style={{ backgroundColor: COLORS.accent }} /> ضمن الهدف
+          </div>
+          <div className="flex items-center gap-1">
+            <div className="w-2 h-2 rounded-sm" style={{ backgroundColor: COLORS.protein }} /> فوق الهدف
+          </div>
+          <div className="flex items-center gap-1">
+            <div className="w-2 h-2 rounded-sm" style={{ backgroundColor: `${COLORS.accent}50` }} /> تحت الهدف
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2 mb-3">
+        {[
+          { l:'بروتين', v: totalP, c: COLORS.protein },
+          { l:'كارب', v: totalC, c: COLORS.carbs },
+          { l:'دهون', v: totalF, c: COLORS.fat },
+        ].map(s => (
+          <div key={s.l} className="rounded-2xl p-3"
+            style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+            <div className="text-[10px] mb-1" style={{ color: COLORS.mute }}>إجمالي {s.l}</div>
+            <div className="font-extrabold tabular-nums" style={{ color: s.c }}>{Math.round(s.v)}جم</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="space-y-2">
+        {[...data].reverse().filter(d => d.calories > 0).map(d => (
+          <div key={d.date} className="rounded-xl p-3 flex items-center justify-between"
+            style={{ backgroundColor: COLORS.cardSolid, border: `1px solid ${COLORS.border}` }}>
+            <div>
+              <div className="text-sm font-bold">{d.full}</div>
+              <div className="flex gap-2 text-[10px] tabular-nums mt-1">
+                <span style={{ color: COLORS.protein }}>ب {Math.round(d.protein)}</span>
+                <span style={{ color: COLORS.carbs }}>ك {Math.round(d.carbs)}</span>
+                <span style={{ color: COLORS.fat }}>د {Math.round(d.fat)}</span>
+              </div>
+            </div>
+            <div className="text-left">
+              <div className="font-extrabold tabular-nums" style={{ color: COLORS.accent }}>{Math.round(d.calories)}</div>
+              <div className="text-[10px]" style={{ color: COLORS.mute }}>سعرة</div>
+            </div>
+          </div>
+        ))}
+        {data.filter(d => d.calories > 0).length === 0 && (
+          <div className="rounded-2xl py-8 text-center"
+            style={{ backgroundColor: COLORS.cardSolid, border: `1px dashed ${COLORS.border}` }}>
+            <p className="text-sm" style={{ color: COLORS.mute }}>ما فيه بيانات بعد</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ================= Simple Bar Chart (no recharts) =================
+function SimpleBarChart({ data, goal, maxCal, view }) {
+  const w = 100; // percentage
+  const h = 140;
+  const barCount = data.length;
+  const barW = w / barCount;
+  const padX = barW * 0.15;
+  const [tooltip, setTooltip] = useState(null);
+
+  return (
+    <div className="relative" style={{ height: h + 20 }}>
+      <div className="absolute inset-0 flex items-end" style={{ height: h }}>
+        {data.map((d, i) => {
+          const pct = (d.calories / maxCal) * 100;
+          const color = d.calories === 0 ? COLORS.border
+            : (d.calories >= goal * 0.9 && d.calories <= goal * 1.1) ? COLORS.accent
+            : d.calories > goal * 1.1 ? COLORS.protein
+            : `${COLORS.accent}50`;
+          return (
+            <div key={i} className="relative h-full flex flex-col justify-end"
+              style={{ width: `${barW}%`, padding: `0 ${padX}%` }}
+              onClick={() => setTooltip(tooltip === i ? null : i)}>
+              <div className="w-full rounded-t-md transition-all"
+                style={{ height: `${pct}%`, backgroundColor: color, minHeight: d.calories > 0 ? 2 : 0 }} />
+              {tooltip === i && d.calories > 0 && (
+                <div className="absolute z-10 bottom-full mb-1 left-1/2 -translate-x-1/2 px-2 py-1 rounded text-[10px] whitespace-nowrap"
+                  style={{ backgroundColor: COLORS.bg, border: `1px solid ${COLORS.border}` }}>
+                  <div className="font-bold tabular-nums" style={{ color: COLORS.accent }}>{Math.round(d.calories)} سعرة</div>
+                  <div style={{ color: COLORS.mute }}>{d.full}</div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {/* Goal line */}
+      <div className="absolute left-0 right-0" style={{
+        bottom: (goal / maxCal) * h + 'px',
+        borderTop: `1px dashed ${COLORS.mute}`,
+        opacity: 0.5,
+      }}>
+        <span className="absolute -top-3 left-0 text-[9px] tabular-nums" style={{ color: COLORS.mute }}>
+          هدف {goal}
+        </span>
+      </div>
+      {/* X axis labels */}
+      <div className="absolute left-0 right-0 flex" style={{ top: h + 4 }}>
+        {data.map((d, i) => {
+          const show = view === 'week' || i % 5 === 0 || i === data.length - 1;
+          return (
+            <div key={i} className="text-[9px] text-center tabular-nums"
+              style={{ width: `${barW}%`, color: COLORS.mute }}>
+              {show ? d.label : ''}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+
+</body>
+</html>
